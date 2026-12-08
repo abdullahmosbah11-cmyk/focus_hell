@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR))
 
-from daemon import blocker
+from daemon import blocker, ipc
 from shared import config
 
 running = True
@@ -78,6 +78,7 @@ def run_daemon():
     ensure_directories()
 
     print("[focusd] Daemon started.", flush=True)
+    ipc_stop_event, ipc_thread= ipc.start_ipc_server()
 
     network_active = False
 
@@ -85,35 +86,38 @@ def run_daemon():
 
     if not (initial_state and initial_state.get("active")):
         blocker.deactivate_all_blocks()
+    try:
+        while running:
+            state = load_state()
 
-    while running:
-        state = load_state()
+            if state and state.get("active"):
+                remaining = int(state["end_time"] - time.time())
 
-        if state and state.get("active"):
-            remaining = int(state["end_time"] - time.time())
+                if remaining <= 0:
+                    print("[focusd] Session complete! Clearing lock.", flush=True)
+                    blocker.deactivate_all_blocks()
+                    network_active = False
+                    clear_state()
 
-            if remaining <= 0:
-                print("[focusd] Session complete! Clearing lock.", flush=True)
+                else:
+                    mode = state.get("mode", config.MODE_EMBER)
+                    rules = state.get("rules") or load_rules()
+
+                    if not network_active:
+                        blocker.activate_network_blocks(mode, rules)
+                        network_active = True
+
+                    blocker.enforce_tick(mode, rules)
+                    print(f"[focusd] Active ({mode}) | {remaining}s left", flush=True)
+
+            elif network_active:
                 blocker.deactivate_all_blocks()
                 network_active = False
-                clear_state()
 
-            else:
-                mode = state.get("mode", config.MODE_EMBER)
-                rules = state.get("rules") or load_rules()
-
-                if not network_active:
-                    blocker.activate_network_blocks(mode, rules)
-                    network_active = True
-
-                blocker.enforce_tick(mode, rules)
-                print(f"[focusd] Active ({mode}) | {remaining}s left", flush=True)
-
-        elif network_active:
-            blocker.deactivate_all_blocks()
-            network_active = False
-
-        time.sleep(config.TICK_INTERVAL_SECONDS)
+            time.sleep(config.TICK_INTERVAL_SECONDS)
+    finally:
+        ipc_stop_event.set()
+        ipc_thread.join(timeout=2)
 
     print("[focusd] Daemon stopped cleanly.", flush=True)
 
