@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR))
 
-from daemon import blocker, ipc
+from daemon import blocker, ipc, db
 from shared import config
 
 running = True
@@ -75,7 +75,9 @@ def start_test_session(duration_seconds=300):
 def run_daemon():
     signal.signal(signal.SIGTERM, handle_stop)
     signal.signal(signal.SIGINT, handle_stop)
+
     ensure_directories()
+    db.init_db()
 
     print("[focusd] Daemon started.", flush=True)
     ipc_stop_event, ipc_thread= ipc.start_ipc_server()
@@ -95,6 +97,14 @@ def run_daemon():
 
                 if remaining <= 0:
                     print("[focusd] Session complete! Clearing lock.", flush=True)
+
+                    db.log_session(
+                        state.get("mode", config.MODE_EMBER),
+                        state.get("start_time", time.time()),
+                        time.time(),
+                        completed=True,
+                    )
+                   
                     blocker.deactivate_all_blocks()
                     network_active = False
                     clear_state()
@@ -107,8 +117,12 @@ def run_daemon():
                         blocker.activate_network_blocks(mode, rules)
                         network_active = True
 
-                    blocker.enforce_tick(mode, rules)
                     print(f"[focusd] Active ({mode}) | {remaining}s left", flush=True)
+                    tick = blocker.enforce_tick(mode, rules)
+                    for proc in tick.get("killed_processes", []):
+                        db.log_temptation("process", proc)
+                    for win in tick.get("closed_windows", []):
+                        db.log_temptation("window", win)
 
             elif network_active:
                 blocker.deactivate_all_blocks()

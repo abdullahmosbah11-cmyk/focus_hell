@@ -107,6 +107,14 @@ def build_parser():
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("status", help="Show current session status and rules.")
 
+    stats_cmd = sub.add_parser("stats", help="Show focus stats, streaks, and temptations.")
+    stats_cmd.add_argument(
+        "--days",
+        type=int,
+        default=30,
+        help="Number of days to include in heatmap stats (default: 30).",
+    )
+
     start_cmd = sub.add_parser("start", help="Start a focus session.")
     start_cmd.add_argument("mode", choices=config.VALID_MODES, help="Focus strictness mode.")
     start_cmd.add_argument(
@@ -228,6 +236,34 @@ def main():
             sys.exit(1)
         return
 
+    if args.command == "stats":
+        res = send_request({"cmd": "stats", "days": args.days})
+        if not res.get("ok"):
+            print(f"[focusctl] Error: {res.get('error')}")
+            sys.exit(1)
 
+        stats = res.get("stats", {})
+        print("Focus Stats:")
+        print(f"  Today : {format_seconds(stats.get('today_seconds', 0))}")
+        print(f"  Week  : {format_seconds(stats.get('week_seconds', 0))}")
+        print(f"  Total : {format_seconds(stats.get('total_seconds', 0))}")
+        print( 
+            f"  Sessions : {stats.get('completed_sessions', 0)} completed, "
+            f"{stats.get('failed_sessions', 0)} stopped early"
+        )
+        print(
+            f"  Streaks  : {stats.get('current_streak', 0)}d current "
+            f"(longest: {stats.get('longest_streak', 0)}d)"
+        )
+        print(f"  Temptations blocked: {stats.get('temptations_total', 0)}")
+
+        top = stats.get("top_temptations", [])
+        if top:
+            print("  Top distractions:")
+            for item in top:
+                print(f"    - {item['target']}: {item['count']}x")
+
+        return
+    
 if __name__ == "__main__":
     main()

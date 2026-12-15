@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR))
 
+from daemon import db
 from shared import config 
 
 _io_lock = threading.Lock()
@@ -115,10 +116,18 @@ def handle_command(request):
             mode = state.get("mode", config.MODE_EMBER)
 
             if mode != config.MODE_EMBER:
+                db.log_temptation("stop_attempt", mode)
                 return {
                     "ok": False,
                     "error": f"Blocked! Cannot stop an active '{mode}' session until the timer finishes.",
                 }
+
+            db.log_session(
+                mode,
+                state.get("start_time", time.time()),
+                time.time(),
+                completed=False
+            )
 
             if config.STATE_FILE.exists():
                 config.STATE_FILE.unlink()
@@ -133,6 +142,13 @@ def handle_command(request):
                 "ok": True,
                 "rules": _get_rules(),
             }
+
+        if cmd == "stats":
+            try:
+                days = int(request.get("days", 30))
+            except (TypeError, ValueError):
+                days = 30
+            return {"ok": True, "stats": db.get_stats(days=days)}
 
         if cmd in ("add_rule", "remove_rule", "clear_rules"):
 
